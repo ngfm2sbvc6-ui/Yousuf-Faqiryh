@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Neon night drive</title>
+<meta name="claude:search" content="A 3D open-city night driving game. You steer a white supercar around a neon-lit street grid with an on-screen steering wheel and pedals, among traffic, with reflections, bloom and a synthesized V10 engine sound.">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+html,body{height:100%;margin:0;overflow:hidden;background:#070616;color:#eef;font:16px system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
+canvas{position:fixed;inset:0;display:block}
+#hud{position:fixed;left:16px;top:calc(12px + env(safe-area-inset-top,0px));font-size:44px;font-weight:800;font-style:italic;text-shadow:0 0 12px #2ef}
+#hud small{display:block;font-size:14px;font-weight:500;color:#f7c}
+#pad{position:fixed;left:14px;right:14px;bottom:calc(96px + env(safe-area-inset-bottom,0px));display:flex;justify-content:space-between;align-items:flex-end}
+#wheel{width:156px;height:156px;border-radius:50%;background:#0a0a2088;touch-action:none}
+#pad button{width:68px;height:108px;margin-left:10px;border-radius:16px;border:2px solid #2ef;background:#0a0a2099;color:#fff;font:700 17px system-ui;touch-action:none}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#070616cc;text-align:center;padding:24px;z-index:2}
+#start h1{margin:0;font-size:38px;font-style:italic;text-shadow:0 0 18px #f3a}
+#start button{font:700 20px system-ui;padding:14px 34px;border:0;border-radius:30px;background:#ff2e93;color:#fff}
+#mute{position:fixed;right:12px;top:calc(12px + env(safe-area-inset-top,0px));z-index:3;padding:10px 14px;border-radius:20px;border:2px solid #f3a;background:#0a0a20cc;color:#fff;font:700 14px system-ui}
+</style></head><body>
+<div id="hud"><span id="spd">0</span> km/h<small id="info"></small></div>
+<button id="mute">Sound on</button><div id="pad"><div id="wheel"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42" fill="none" stroke="#2a2a48" stroke-width="13"/><circle cx="50" cy="50" r="49" fill="none" stroke="#2ef" stroke-width="2"/><path d="M12 50H88M50 50V88" stroke="#aab" stroke-width="8"/><circle cx="50" cy="50" r="13" fill="#ff2e93"/><path d="M50 2v13" stroke="#fff" stroke-width="5"/></svg></div><div><button data-k="b">Brake</button><button data-k="g">Gas</button></div></div>
+<div id="start"><h1>Neon night drive</h1><div id="msg">Turn the wheel to steer and hold Gas to drive.<br>Hold Brake to stop or reverse.</div><button id="go">Start engine</button></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/objects/Reflector.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/CopyShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/EffectComposer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/RenderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/ShaderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script>
+const T=THREE,R=Math.random,$=id=>document.getElementById(id);
+const ren=new T.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.prepend(ren.domElement);
+const scene=new T.Scene();scene.background=new T.Color(0x05041a);scene.fog=new T.Fog(0x0b0826,40,180);
+const cam=new T.PerspectiveCamera(60,1,.1,400);
+scene.add(new T.HemisphereLight(0x5566ff,0x221018,.5));
+const glow=(c,i=2)=>new T.MeshBasicMaterial({color:new T.Color(c).multiplyScalar(i)});
+const box=(w,h,d,m,x=0,y=0,z=0,p=scene)=>{const o=new T.Mesh(new T.BoxGeometry(w,h,d,1,1,d>50?200:1),m);o.position.set(x,y,z);p.add(o);return o};
+const NEON=[0xff2e93,0x22eeff,0x9b5cff,0xffa21f];
+
+// environment map for glossy paint
+const env=new T.Scene();env.background=new T.Color(0x090720);
+NEON.forEach((c,i)=>box(1,3,8,glow(c,3),i%2?9:-9,3+i,i*5-8,env));box(6,.2,20,glow(0x8899ff),0,10,0,env);
+scene.environment=new T.PMREMGenerator(ren).fromScene(env,.04).texture;
+
+// procedural PBR asphalt: colour, roughness and normal maps
+function tex(fn){const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d'),d=g.createImageData(256,256);
+for(let i=0;i<65536;i++){const v=fn(i%256,i>>8);d.data.set([v[0],v[1],v[2],255],i*4)}g.putImageData(d,0,0);
+const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(2,50);t.anisotropy=8;return t}
+const H=new Float32Array(65536).map(R);
+const maps=[tex((x,y)=>{const v=14+H[y*256+x]*22;return[v,v,v+5]}),
+tex((x,y)=>{const v=90+90*Math.sin(x*.049)*Math.sin(y*.074)+H[y*256+x]*60;return[v,v,v]}),
+tex((x,y)=>[128+(H[y*256+x]-H[y*256+(x+1)%256])*70,128+(H[y*256+x]-H[(y+1)%256*256+x])*70,255])];
+
+// open city: roads every S metres, scenery repeats every P
+const S=64,P=192,mod=(a,n)=>(a%n+n)%n;
+const mirror=new T.Reflector(new T.PlaneGeometry(640,640),{textureWidth:512,textureHeight:768,color:0x777788});mirror.rotation.x=-Math.PI/2;scene.add(mirror);
+const canvas=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return[c,c.getContext('2d')]};
+const[cv,c2]=canvas(512,512),fill=(c,x,y,w,h)=>{c2.fillStyle=c;c2.fillRect(x,y,w,h)};
+fill('rgba(22,22,30,.78)',0,0,512,512);c2.clearRect(64,64,384,384);fill('#1c1a30',64,64,384,384);
+for(let i=96;i<400;i+=48){for(const e of[0,509]){fill('#c9982f',i,e,24,3);fill('#c9982f',e,i,3,24)}for(const e of[31,478]){fill('#889',i,e,20,3);fill('#889',e,i,3,20)}}
+for(let i=8;i<56;i+=12)for(const a of[i,i+448])for(const b of[70,420]){fill('#556',a,b,6,22);fill('#556',b,a,22,6)}
+const gt=new T.CanvasTexture(cv);gt.wrapS=gt.wrapT=T.RepeatWrapping;gt.repeat.set(10,10);gt.anisotropy=8;
+const ground=new T.Mesh(new T.PlaneGeometry(640,640),new T.MeshStandardMaterial({map:gt,roughnessMap:maps[1],normalMap:maps[2],normalScale:new T.Vector2(.35,.35),metalness:.2,transparent:true}));
+ground.rotation.x=-Math.PI/2;ground.renderOrder=-1;scene.add(ground);
+const city=new T.Group();scene.add(city);
+function inst(geo,mat,list){const m=new T.InstancedMesh(geo,mat,list.length*9),o=new T.Object3D(),col=new T.Color();let n=0;
+for(let k=-1;k<2;k++)for(let l=-1;l<2;l++)for(const a of list){o.position.set(a[0]+k*P,a[1],a[2]+l*P);o.scale.set(a[3],a[4],a[5]);o.updateMatrix();m.setMatrixAt(n,o.matrix);if(a[6])m.setColorAt(n,col.set(a[6]).multiplyScalar(1.8));n++}
+m.frustumCulled=false;city.add(m)}
+const beam=(c,a)=>new T.ShaderMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending,uniforms:{c:{value:new T.Color(c)}},
+vertexShader:'varying vec2 u;void main(){u=uv;vec4 p=vec4(position,1.);\n#ifdef USE_INSTANCING\np=instanceMatrix*p;\n#endif\ngl_Position=projectionMatrix*modelViewMatrix*p;}',
+fragmentShader:`uniform vec3 c;varying vec2 u;void main(){gl_FragColor=vec4(c,${a}*u.y*u.y);}`});
+const cone=new T.ConeGeometry(1,1,20,1,true),cube=new T.BoxGeometry(1,1,1),basic=()=>new T.MeshBasicMaterial(),std=c=>new T.MeshStandardMaterial({color:c});
+function win(rows){const[c,g]=canvas(64,rows*8);g.fillStyle='#000';g.fillRect(0,0,64,rows*8);
+for(let y=0;y<rows;y++)for(let x=0;x<8;x++)if(R()<.35){g.fillStyle=['#a8884a','#3a6898','#776f88'][R()*3|0];g.fillRect(x*8+2,y*8+2,4,5)}
+const t=new T.CanvasTexture(c);t.magFilter=T.NearestFilter;return t}
+const B=[[],[],[]],SG=[],CB=[],PL=[],LM=[],CN=[],TK=[],LF=[],RG=[];
+for(let i=-1;i<2;i++)for(let j=-1;j<2;j++){const x=(i+.5)*S,z=(j+.5)*S,edge=NEON[(i+j+4)%4];
+if(!i&&!j){[6,12,18].forEach((q,n)=>RG.push([x,.03,z,q,1,q,NEON[n]]));continue}
+for(const a of[-1,1]){CB.push([x+a*23.9,.1,z,.15,.2,47.8,edge],[x,.1,z+a*23.9,47.8,.2,.15,edge]);
+for(const b of[-1,1]){const t=R()*3|0,h=[12,22,36][t]*(.8+R()*.4);B[t].push([x+a*10.5,h/2,z+b*10.5,19,h,19]);
+SG.push([x+a*20.15,3+R()*6,z+b*(4+R()*12),.2,R()<.5?.7:3,R()<.5?.7:4,NEON[R()*4|0]],[x+b*(4+R()*12),3+R()*6,z+a*20.15,R()<.5?.7:4,R()<.5?.7:3,.2,NEON[R()*4|0]]);
+TK.push([x+a*22,1,z+b*9,.3,2,.3]);LF.push([x+a*22,2.6,z+b*9,1,1.2,1])}
+PL.push([x+a*23,2.7,z+a*23,.15,5.4,.15]);LM.push([x+a*23,5.5,z+a*23,.8,.2,.8,a>0?0x88ccff:0xff88cc]);CN.push([x+a*23,2.7,z+a*23,2.6,5.4,2.6])}}
+const AR=[[-8.4,3.5,-32,.3,7,.3,NEON[0]],[8.4,3.5,-32,.3,7,.3,NEON[0]],[0,7,-32,17,.3,.3,NEON[0]],[-32,3.5,55.6,.3,7,.3,NEON[1]],[-32,3.5,72.4,.3,7,.3,NEON[1]],[-32,7,64,.3,.3,17,NEON[1]]];
+[5,9,15].forEach((q,t)=>inst(cube,new T.MeshStandardMaterial({color:0x14132b,roughness:.7,emissive:0xffffff,emissiveMap:win(q)}),B[t]));
+for(const a of[SG,CB,LM,AR])inst(cube,basic(),a);
+inst(cube,std(0x333344),PL);inst(cube,std(0x2a1c18),TK);inst(new T.IcosahedronGeometry(.9,1),std(0x14553f),LF);
+inst(new T.RingGeometry(.94,1,64).rotateX(-Math.PI/2),basic(),RG);inst(cone,beam(0x7799ff,'.16'),CN);
+
+// cars (original designs)
+const rubber=new T.MeshStandardMaterial({color:0x08080a,roughness:.8}),glass=new T.MeshStandardMaterial({color:0x050a14,metalness:.9,roughness:.08});
+function car(col,sport){const g=new T.Group(),paint=new T.MeshStandardMaterial(sport?{color:col,metalness:.15,roughness:.22,emissive:0x50535c}:{color:col,metalness:.6,roughness:.22});
+const solid=(sh,w,m,top)=>{const e=new T.ExtrudeGeometry(sh,{depth:w,bevelSize:.1,bevelThickness:.12,bevelSegments:5,curveSegments:20});e.translate(0,0,-w/2);e.rotateY(Math.PI/2);
+const p=e.attributes.position;for(let i=0;i<p.count;i++){const y=p.getY(i),z=p.getZ(i);p.setX(i,p.getX(i)*(1-.14*Math.pow(Math.min(Math.abs(z)/2.2,1),4))*(top?1-Math.max(0,y-.8)*.5:1))}
+e.computeVertexNormals();g.add(new T.Mesh(e,m))};
+const V=a=>a.map(p=>new T.Vector2(...p)),b=new T.Shape();b.moveTo(-2.1,.34);b.lineTo(-1.76,.34);b.absarc(-1.3,.36,.45,Math.PI,0,true);b.lineTo(.85,.34);b.absarc(1.3,.36,.45,Math.PI,0,true);b.lineTo(2.05,.32);
+b.splineThru(V(sport?[[2.18,.48],[1.7,.68],[.7,.84],[-.6,.9],[-1.5,.96],[-2.1,.84]]:[[2,.66],[1.4,.82],[.6,.94],[-.6,.98],[-1.6,1],[-2.05,.85]]));solid(b,1.5,paint);
+const c=new T.Shape();c.moveTo(sport?-1.45:-1.6,.85);c.lineTo(.85,.85);c.splineThru(V(sport?[[.3,1.1],[-.3,1.25],[-.8,1.2],[-1.45,.9]]:[[.3,1.35],[-.3,1.5],[-1,1.45],[-1.6,.95]]));solid(c,1.2,glass,true);
+const roof=box(.82,.05,sport?.55:.8,paint,0,sport?1.34:1.6,sport?.45:.55,g);
+const rim=new T.MeshStandardMaterial({color:0xccd0dd,metalness:.9,roughness:.25});
+for(const x of[-.8,.8])for(const z of[-1.3,1.3]){const w=new T.Group();w.position.set(x,.37,z);w.rotation.y=Math.PI/2;g.add(w);if(z<0)(g.front||(g.front=[])).push(w);w.add(new T.Mesh(new T.TorusGeometry(.27,.11,12,28),rubber));w.add(new T.Mesh(new T.TorusGeometry(.19,.025,8,28),rim));if(sport)for(let i=0;i<5;i++)box(.04,.38,.05,rim,0,0,0,w).rotation.z=i*Math.PI/5}
+for(const x of[-.55,.55]){box(.42,.07,.05,glow(0xff1133,2.5),x,.72,2.2,g);box(.34,.07,.05,glow(0xddeeff,3),x,.56,-2.27,g);box(.22,.12,.16,paint,x*1.55,1,-.55,g);box(.14,.14,.1,rim,x*.5,.42,2.2,g)}
+if(sport){box(1.5,.05,.3,paint,0,1.14,1.9,g);for(const x of[-.55,.55])box(.06,.2,.12,paint,x,1.02,1.9,g)}
+scene.add(g);return g}
+const me=car(0xffffff,true);
+for(const x of[-.55,.55]){const c=new T.Mesh(cone,beam(0xaaccff,'.09'));c.scale.set(.9,11,.5);c.rotation.x=Math.PI/2;c.position.set(x,.55,-7.6);me.add(c)}
+const head=new T.PointLight(0xbbddff,2,18),key=new T.PointLight(0xffffff,.7,12),pink=new T.PointLight(0xff2e93,1.2,14);scene.add(head,key,pink);
+const traffic=[0xb01545,0x1166aa,0xddaa22,0x552299,0x118866,0xcc5511,0x777f8a].map(c=>({g:car(c,false),v:9+R()*6}));
+function spawn(t,near){const alongX=R()<.5,d=R()<.5?1:-1,fx=alongX?d:0,fz=alongX?0:d,lane=R()<.5?2.2:5.8,p=me.position;
+const line=(Math.round((alongX?p.z:p.x)/S)+(R()*3|0)-1)*S,at=(alongX?p.x:p.z)+(R()<.5?-1:1)*(near+R()*80);
+t.g.position.set(alongX?at:line-fz*lane,0,alongX?line+fx*lane:at);t.g.rotation.y=Math.atan2(-fx,-fz);t.fx=fx;t.fz=fz}
+
+// bloom and colour grade
+const comp=new T.EffectComposer(ren);comp.addPass(new T.RenderPass(scene,cam));
+const bloom=new T.UnrealBloomPass(new T.Vector2(256,256),.85,.5,.75);comp.addPass(bloom);
+comp.addPass(new T.ShaderPass({uniforms:{tDiffuse:{value:null}},vertexShader:'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
+fragmentShader:`uniform sampler2D tDiffuse;varying vec2 u;void main(){vec3 c=texture2D(tDiffuse,u).rgb;c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);c=pow(clamp(c,0.,1.),vec3(1./2.2));
+float l=dot(c,vec3(.3,.59,.11));c=mix(vec3(l),c,1.15);c+=mix(vec3(-.01,.015,.04),vec3(.03,0.,-.02),l);c*=1.-.6*dot(u-.5,u-.5);gl_FragColor=vec4(c,1.);}`}));
+function size(){const w=innerWidth,h=innerHeight;ren.setSize(w,h);comp.setSize(w,h);cam.aspect=w/h;cam.fov=w<h?72:58;cam.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+
+// synthesized high-revving V10
+let ac,osc,filt,vol;
+function sound(){if(ac){ac.resume();return}ac=new(window.AudioContext||window.webkitAudioContext)();
+filt=ac.createBiquadFilter();filt.type='lowpass';filt.Q.value=3;vol=ac.createGain();vol.gain.value=0;
+const sh=ac.createWaveShaper();sh.curve=Float32Array.from({length:256},(_,i)=>Math.tanh((i/128-1)*3));
+osc=[[.5,.35,'sawtooth'],[1,.6,'sawtooth'],[2,.25,'square'],[3,.1,'triangle']].map(([m,a,t])=>{const o=ac.createOscillator(),g=ac.createGain();o.type=t;g.gain.value=a;o.connect(g).connect(sh);o.start();return{o,m}});
+sh.connect(filt).connect(vol).connect(ac.destination)}
+
+const K={},map={ArrowLeft:'l',a:'l',ArrowRight:'r',d:'r',ArrowUp:'g',w:'g',ArrowDown:'b',s:'b'};
+onkeydown=e=>{if(map[e.key])K[map[e.key]]=1};onkeyup=e=>{if(map[e.key])K[map[e.key]]=0};
+document.querySelectorAll('[data-k]').forEach(b=>{b.onpointerdown=()=>K[b.dataset.k]=1;b.onpointerup=b.onpointercancel=b.onpointerleave=()=>K[b.dataset.k]=0;b.oncontextmenu=e=>e.preventDefault()});
+const wh=$('wheel');let wa=0,pid=null,pa=0;
+const ang=e=>{const q=wh.getBoundingClientRect();return Math.atan2(e.clientY-q.top-q.height/2,e.clientX-q.left-q.width/2)*180/Math.PI};
+wh.onpointerdown=e=>{pid=e.pointerId;pa=ang(e);wh.setPointerCapture(pid)};
+wh.onpointermove=e=>{if(e.pointerId!==pid)return;const a=ang(e),d=a-pa;pa=a;wa=T.MathUtils.clamp(wa+d-360*Math.round(d/360),-135,135)};
+wh.onpointerup=wh.onpointercancel=e=>{if(e.pointerId===pid)pid=null};
+let muted=false;$('mute').onclick=()=>{muted=!muted;$('mute').textContent=muted?'Sound off':'Sound on'};
+let run=false,v=0,h=0,ch=0,rpm=900,last=0;me.position.set(2.2,0,40);traffic.forEach(t=>spawn(t,25));
+$('go').onclick=()=>{sound();$('start').style.display='none';run=true};
+function frame(now){requestAnimationFrame(frame);const dt=Math.min((now-last)/1000||0,.05);last=now;
+if(K.l||K.r)wa+=((K.r?135:0)-(K.l?135:0)-wa)*Math.min(1,dt*5);else if(pid===null)wa*=Math.max(0,1-dt*7);
+wh.style.transform=`rotate(${wa}deg)`;const st=wa/135,p=me.position;
+if(run){if(K.b)v-=dt*(v>.5?28:6);else if(K.g)v+=dt*(v<0?20:(70-v)*.24);else v-=Math.sign(v)*Math.min(Math.abs(v),dt*4);
+v=Math.max(v,-8);h-=st*Math.sign(v)*Math.min(Math.abs(v)/7,1)*(1.8-Math.min(Math.abs(v),60)*.012)*dt}
+const fx=-Math.sin(h),fz=-Math.cos(h);
+if(run){p.x+=fx*v*dt;p.z+=fz*v*dt;
+if(mod(Math.floor(p.x/S),3)||mod(Math.floor(p.z/S),3)){const ox=p.x-S*Math.round(p.x/S),oz=p.z-S*Math.round(p.z/S),L=6.9;
+if(Math.abs(ox)>L&&Math.abs(oz)>L){if(Math.abs(ox)<Math.abs(oz))p.x-=ox-Math.sign(ox)*L;else p.z-=oz-Math.sign(oz)*L;v*=1-dt*1.5}}
+for(const t of traffic){const q=t.g.position;q.x+=t.fx*t.v*dt;q.z+=t.fz*t.v*dt;if(Math.hypot(q.x-p.x,q.z-p.z)>180)spawn(t,80);
+for(const a of[-1.2,1.2])for(const b of[-1.2,1.2]){const dx=p.x+fx*a-q.x-t.fx*b,dz=p.z+fz*a-q.z-t.fz*b,d=Math.hypot(dx,dz);if(d<2.1&&d){p.x+=dx/d*(2.1-d);p.z+=dz/d*(2.1-d);v*=.93}}}}
+const gx=P*Math.round((p.x-S/2)/P),gz=P*Math.round((p.z-S/2)/P);
+city.position.set(gx,0,gz);ground.position.set(gx,0,gz);mirror.position.set(gx,-.03,gz);
+me.rotation.y=h;me.front.forEach(w=>w.rotation.y=Math.PI/2-st*.45);
+head.position.set(p.x+fx*5,1.2,p.z+fz*5);key.position.set(p.x-fx*2,2.8,p.z-fz*2);pink.position.set(p.x-3,3,p.z);
+ch+=(h-ch)*Math.min(1,dt*6);cam.position.set(p.x+Math.sin(ch)*7.5,3.1,p.z+Math.cos(ch)*7.5);cam.lookAt(p.x-Math.sin(ch)*5,.8,p.z-Math.cos(ch)*5);
+const sp=Math.abs(v),top=[0,14,24,35,46,57,70];let gear=1;while(gear<6&&sp>top[gear])gear++;
+const low=top[gear-1]*.6,target=run&&sp>.5?2000+7000*Math.min(1,(sp-low)/(top[gear]-low)):900;rpm+=(target-rpm)*Math.min(1,dt*9);
+if(ac){const t=ac.currentTime,f=rpm/12;osc.forEach(o=>o.o.frequency.setTargetAtTime(f*o.m,t,.02));filt.frequency.setTargetAtTime(500+rpm*(K.g?.6:.25),t,.05);vol.gain.setTargetAtTime(run&&!muted?(K.g?.22:.11):0,t,.08)}
+$('spd').textContent=Math.round(sp*3.6);$('info').textContent=`Gear ${v<-.5?'R':gear}, ${Math.round(rpm)} rpm`;
+comp.render()}
+requestAnimationFrame(frame);
+</script></body></html>
